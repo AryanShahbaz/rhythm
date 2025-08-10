@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="fa">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>بازی ریتمی — سینتی‌سایزر بیت</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--accent:#7c3aed;color-scheme:dark}
+    *{box-sizing:border-box;font-family:Inter, system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial}
+    html,body{height:100%;margin:0;background:linear-gradient(180deg,#071026 0%,#071732 100%);color:#e6eef8}
+    .wrap{max-width:1100px;margin:28px auto;padding:20px}
+    header{display:flex;gap:16px;align-items:center;margin-bottom:18px}
+    h1{margin:0;font-weight:600}
+    .controls{display:flex;gap:12px;align-items:center;margin-bottom:12px}
+    .card{background:rgba(255,255,255,0.03);padding:12px;border-radius:10px;box-shadow:0 6px 20px rgba(2,6,23,0.6)}
+    .grid{display:grid;grid-template-columns:repeat(9,1fr);gap:8px}
+    .step{width:100%;height:38px;border-radius:8px;background:transparent;border:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:center;cursor:pointer}
+    .step.active{background:linear-gradient(90deg,var(--accent),#5b21b6);box-shadow:0 6px 18px rgba(124,58,237,0.18);}
+    .track-name{writing-mode:vertical-rl;transform:rotate(180deg);font-size:12px;color:rgba(255,255,255,0.7)}
+    .grid-row{display:flex;gap:8px;align-items:center}
+    .playhead{height:38px;border-radius:8px;background:rgba(255,255,255,0.06);box-shadow:inset 0 0 0 2px rgba(255,255,255,0.02);}
+    .btn{background:var(--accent);border:none;padding:8px 12px;border-radius:8px;color:white;cursor:pointer}
+    .btn.secondary{background:transparent;border:1px solid rgba(255,255,255,0.08)}
+    label{font-size:13px;color:rgba(255,255,255,0.9)}
+    .row{display:flex;gap:12px;align-items:center}
+    footer{margin-top:18px;color:rgba(255,255,255,0.6);font-size:13px}
+    .small{font-size:12px;color:rgba(255,255,255,0.6)}
+    .col{display:flex;flex-direction:column;gap:8px}
+    input[type=range]{width:160px}
+    .save-load{display:flex;gap:8px}
+    @media(max-width:800px){.grid{grid-template-columns:repeat(5,1fr)}.step{height:32px}}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>بازی ریتمی — سینتی‌سایزر بیت</h1>
+      <div class="small">طراحی و توسعه توسط آرین شهباز</div>
+    </header>
+
+    <div class="controls card">
+      <div class="row">
+        <button id="playBtn" class="btn">پخش</button>
+        <button id="stopBtn" class="btn secondary">توقف</button>
+        <label>تمپو: <span id="bpmLabel">120</span></label>
+        <input id="bpm" type="range" min="60" max="200" value="120">
+        <label>ویو: </label>
+        <select id="wave">
+          <option value="sine">Sine</option>
+          <option value="square">Square</option>
+          <option value="sawtooth">Saw</option>
+          <option value="triangle">Triangle</option>
+        </select>
+        <label>فیلتر (Hz): <span id="cutLabel">1000</span></label>
+        <input id="cut" type="range" min="200" max="5000" value="1000">
+      </div>
+    </div>
+
+    <div style="height:12px"></div>
+
+    <div class="card" id="sequencer">
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">
+        <div class="col" style="flex:1">
+          <div class="small">الگوی گام‌ها — روی خانه‌ها کلیک کنید</div>
+          <div class="small">تعداد گام: <strong id="stepsCount">8</strong></div>
+        </div>
+        <div class="row">
+          <label>گام‌ها: </label>
+          <select id="stepsSelect">
+            <option>8</option>
+            <option>16</option>
+          </select>
+          <label>سِو/لود: </label>
+          <div class="save-load">
+            <button id="save" class="btn secondary">ذخیره محلی</button>
+            <button id="load" class="btn secondary">بارگذاری</button>
+            <button id="download" class="btn">دانلود</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="grid" style="display:flex;flex-direction:column;gap:12px"></div>
+    </div>
+
+    <footer>
+      <div>راهنما: برای شروع روی "پخش" کلیک کنید و سپس با کلیک روی مربع‌ها بیت بسازید</div>
+    </footer>
+  </div>
+
+<script>
+// Simple step-sequencer + synth using Web Audio API
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+let isPlaying = false;
+let currentStep = 0;
+let tempo = 120;
+let steps = 8;
+let timerID = null;
+const tracks = [
+  {name:'Kick', note:48, pattern: new Array(16).fill(false)},
+  {name:'Snare', note:50, pattern: new Array(16).fill(false)},
+  {name:'Hat', note:60, pattern: new Array(16).fill(false)},
+  {name:'Bass', note:36, pattern: new Array(16).fill(false)}
+];
+
+// UI refs
+const playBtn = document.getElementById('playBtn');
+const stopBtn = document.getElementById('stopBtn');
+const bpm = document.getElementById('bpm');
+const bpmLabel = document.getElementById('bpmLabel');
+const gridEl = document.getElementById('grid');
+const waveSelect = document.getElementById('wave');
+const cut = document.getElementById('cut');
+const cutLabel = document.getElementById('cutLabel');
+const stepsSelect = document.getElementById('stepsSelect');
+const stepsCount = document.getElementById('stepsCount');
+const saveBtn = document.getElementById('save');
+const loadBtn = document.getElementById('load');
+const downloadBtn = document.getElementById('download');
+
+bpm.addEventListener('input',()=>{tempo = +bpm.value; bpmLabel.textContent = tempo});
+cut.addEventListener('input',()=>{cutLabel.textContent = cut.value});
+stepsSelect.addEventListener('change', ()=>{ steps = +stepsSelect.value; stepsCount.textContent = steps; rebuildGrid(); });
+
+playBtn.addEventListener('click', async ()=>{
+  if(audioCtx.state === 'suspended') await audioCtx.resume();
+  isPlaying = true; startSequencer();
+});
+stopBtn.addEventListener('click', ()=>{ isPlaying = false; stopSequencer(); });
+
+saveBtn.addEventListener('click', ()=>{
+  const data = {steps, tempo, wave:waveSelect.value, cut: +cut.value, patterns:tracks.map(t=>t.pattern.slice(0,steps))};
+  localStorage.setItem('beat', JSON.stringify(data));
+  alert('الگو در localStorage ذخیره شد');
+});
+loadBtn.addEventListener('click', ()=>{
+  const raw = localStorage.getItem('beat');
+  if(!raw){ alert('الگو پیدا نشد'); return }
+  const data = JSON.parse(raw);
+  tempo = data.tempo || tempo; bpm.value = tempo; bpmLabel.textContent = tempo;
+  waveSelect.value = data.wave || 'sine';
+  cut.value = data.cut || +cut.value; cutLabel.textContent = cut.value;
+  steps = data.steps || steps; stepsSelect.value = steps; stepsCount.textContent = steps;
+  tracks.forEach((t,i)=>{ t.pattern = (data.patterns[i] || new Array(steps).fill(false)).concat(new Array(16-steps).fill(false)); });
+  rebuildGrid();
+});
+
+downloadBtn.addEventListener('click', ()=>{
+  const data = {steps, tempo, wave:waveSelect.value, cut: +cut.value, patterns:tracks.map(t=>t.pattern.slice(0,steps))};
+  const blob = new Blob([JSON.stringify(data, null, 2)],{type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = url; a.download = 'beat.json'; a.click(); URL.revokeObjectURL(url);
+});
+
+function rebuildGrid(){
+  gridEl.innerHTML = '';
+  tracks.forEach((track, ti)=>{
+    // ensure pattern length
+    if(track.pattern.length < 16) track.pattern = new Array(16).fill(false);
+    const row = document.createElement('div'); row.className = 'grid-row'; row.style.alignItems='center';
+    const name = document.createElement('div'); name.className='track-name'; name.textContent = track.name;
+    row.appendChild(name);
+
+    for(let i=0;i<steps;i++){
+      const stepEl = document.createElement('div'); stepEl.className = 'step';
+      if(track.pattern[i]) stepEl.classList.add('active');
+      stepEl.addEventListener('click', ()=>{ track.pattern[i] = !track.pattern[i]; stepEl.classList.toggle('active'); });
+      stepEl.dataset.track = ti; stepEl.dataset.step = i;
+      row.appendChild(stepEl);
+    }
+
+    gridEl.appendChild(row);
+  });
+}
+
+function startSequencer(){
+  stopSequencer();
+  const interval = (60/tempo)/2 * 1000; // 8th notes as base (since 8 steps default)
+  timerID = setInterval(()=>{
+    tick();
+  }, interval);
+}
+function stopSequencer(){
+  if(timerID) clearInterval(timerID); timerID = null; currentStep = 0; renderPlayhead(-1);
+}
+
+function tick(){
+  // play current step
+  tracks.forEach((t,ti)=>{
+    if(t.pattern[currentStep]) playNote(t.note + (ti===3? -12:0), ti);
+  });
+  renderPlayhead(currentStep);
+  currentStep = (currentStep+1) % steps;
+}
+
+function renderPlayhead(stepIdx){
+  // simple visual by highlighting a thin border on the current column for all rows
+  const rows = gridEl.querySelectorAll('.grid-row');
+  rows.forEach((r)=>{
+    const cells = r.querySelectorAll('.step');
+    cells.forEach((c, idx)=>{
+      c.style.outline = (idx===stepIdx) ? '2px solid rgba(255,255,255,0.12)' : 'none';
+    });
+  });
+}
+
+// Simple synth voice
+function playNote(midi, trackIndex){
+  const now = audioCtx.currentTime;
+  const freq = midiToFreq(midi);
+
+  // create nodes
+  const osc = audioCtx.createOscillator();
+  osc.type = waveSelect.value;
+  osc.frequency.setValueAtTime(freq, now);
+
+  const gain = audioCtx.createGain();
+  const envAttack = 0.005;
+  const envDecay = 0.15;
+  const envSustain = 0.0;
+  const envRelease = 0.1;
+
+  gain.gain.cancelScheduledValues(now);
+  gain.gain.setValueAtTime(0.0001, now);
+  gain.gain.exponentialRampToValueAtTime(1.0, now + envAttack);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + envAttack + envDecay + envRelease);
+
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.setValueAtTime(+cut.value, now);
+
+  // small variation per track to give depth
+  const pan = audioCtx.createStereoPanner();
+  pan.pan.value = (trackIndex - (tracks.length-1)/2) * 0.4;
+
+  // connect chain
+  osc.connect(gain);
+  gain.connect(filter);
+  filter.connect(pan);
+  pan.connect(audioCtx.destination);
+
+  // kick/snare sharper envelope transformations
+  if(trackIndex===0){ // kick - use pitch drop
+    osc.frequency.setValueAtTime(freq*2.2, now);
+    osc.frequency.exponentialRampToValueAtTime(freq*0.9, now + 0.12);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(1.5, now + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+    osc.type = 'sine';
+  }
+  if(trackIndex===1){ // snare - noise-ish via high detune
+    const noise = audioCtx.createBufferSource();
+    noise.buffer = createNoiseBuffer();
+    const noiseFilter = audioCtx.createBiquadFilter();
+    noiseFilter.type = 'bandpass';
+    noiseFilter.frequency.setValueAtTime(3500, now);
+    noise.connect(noiseFilter);
+    noiseFilter.connect(gain);
+    noise.start(now);
+    noise.stop(now + 0.2);
+    osc.type = 'triangle';
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+  }
+
+  osc.start(now);
+  osc.stop(now + 1.2);
+}
+
+function createNoiseBuffer(){
+  const bufferSize = audioCtx.sampleRate * 0.3; // 300ms
+  const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for(let i=0;i<bufferSize;i++){ data[i] = Math.random()*2 -1; }
+  return buffer;
+}
+
+function midiToFreq(m){ return 440 * Math.pow(2, (m-69)/12); }
+
+// init
+rebuildGrid();
+
+// Resume audio context on first user gesture for some browsers
+['click','touchstart'].forEach(ev=> document.addEventListener(ev, ()=>{ if(audioCtx.state === 'suspended') audioCtx.resume(); }, {once:true}));
+
+</script>
+</body>
+</html>
